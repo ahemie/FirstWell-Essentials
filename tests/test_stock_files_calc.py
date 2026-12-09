@@ -119,6 +119,19 @@ class Calc(unittest.TestCase):
         r3 = calculate([inv, sales], dt.date(2026, 11, 18))
         self.assertIsNone(r3['ref']); self.assertEqual(len(r3['unmatched']), 3)
 
+    def test_zero_stock_product_is_taken_from_firststep_when_it_has_it(self):
+        inv = ('inventory', 'inv.xlsx', avixo([(1084, 'Ferric -P Iron supplement 15s', 0, 'MY|1|0'), (1016, 'NAN HA 0-12 months 400g', 0, 'MY|2|0'),
+                                               (5, 'Alpha cream 40ml', 9, 'MY|3|0')]))
+        sales = ('shopee_my', 'my.xlsx', shopee('MYR', [('1', 'Ferric-P', '-', '-', 2), ('2', 'NAN HA', '-', '-', 1), ('3', 'Alpha', '-', '-', 1)]))
+        ref = dict(label="FirstStep's Avixo", when='07/12/2026', products=[
+            dict(id=525, name='Ferric -P Iron supplement 15s', unit='Box', balance=80, batches=[])])
+        r = calculate([inv, sales], dt.date(2026, 12, 7), ref=ref)
+        self.assertEqual({x['id']: (x['before'], x['total']) for x in r['rows']}, {5: (9, 1), 1016: (0, 1)})   # NAN HA: not in FirstStep
+        self.assertEqual([(x['id'], x['after']) for x in r['ref']['rows']], [(525, 78)])
+        self.assertIn("0 stock in the uploaded Avixo", r['ref']['rows'][0]['check'])
+        self.assertTrue(any('found in FirstStep' in n and '1084' in n for n in r['notes']))
+        self.assertEqual(r['unmatched'], [])
+
     def test_shopee_ph_file_is_refused(self):
         inv = ('inventory', 'inv.xlsx', avixo([(1, 'Alpha', 10, '')]))
         with self.assertRaisesRegex(FileError, 'Shopee PH'):
