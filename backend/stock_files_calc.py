@@ -342,6 +342,9 @@ def match_reference(ref, unmatched, ref_alias, saved_links, paired, today):
         if aid.upper().startswith('FS-') and aid[3:] in by_sid and (pname is None or norm(by_sid[aid[3:]]['name']) == norm(pname)):
             fs_links[k] = by_sid[aid[3:]]['id']
     rtok = [(p, tokens(p['name'])) for p in rprods]
+    by_norm = {}
+    for p in rprods:
+        by_norm.setdefault(norm(p['name']), p['id'])
     sold = defaultdict(lambda: defaultdict(float)); checks = defaultdict(list); left = []
     for u in unmatched:
         keys = ((u['market'], u['item'], u['var_key']), (u['market'], u['item'], '0'))
@@ -356,6 +359,13 @@ def match_reference(ref, unmatched, ref_alias, saved_links, paired, today):
         if pid is None:
             pid = fs_links.get(keys[0]) or fs_links.get(keys[1])
             how = 'link'
+        if pid is None and u.get('lookup_name'):
+            # Product found in FirstWell's Avixo with 0 stock: look for the same product name in FirstStep's Avixo.
+            hit = by_norm.get(norm(u['lookup_name']))
+            if hit is None:
+                p, _ = name_match(rtok, u['lookup_name'], '')
+                hit = p['id'] if p else None
+            pid, how = (hit, 'zero') if hit is not None else (None, '')
         if pid is None:
             p, _ = name_match(rtok, u['name'], u['variation'] or '')
             pid, how = (p['id'], 'name') if p else (None, '')
@@ -365,6 +375,8 @@ def match_reference(ref, unmatched, ref_alias, saved_links, paired, today):
         sold[pid][u['ch']] += u['units']
         if how == 'name':
             checks[pid].append(f"{u['channel']}: matched by product name, please check")
+        elif how == 'zero':
+            checks[pid].append(f"{u['channel']}: 0 stock in the uploaded Avixo, taken from FirstStep's Avixo")
     rows = []
     for pid, by in sold.items():
         p = by_id[pid]; total = sum(by.values())
@@ -466,6 +478,7 @@ def calculate(files, today=None, saved_links=None, aliases=None, ref=None):
     aliases = own_alias
     paired = []
     sold = defaultdict(lambda: defaultdict(float)); checks = defaultdict(list); unmatched = []
+    zero_lines = []
     for ln in sales_lines:
         item, var = ln['key']
         pid = links.get((ln['market'], item, var)) or links.get((ln['market'], item, '0'))
@@ -489,9 +502,39 @@ def calculate(files, today=None, saved_links=None, aliases=None, ref=None):
                                   units=ln['units'], suggestion=(f"{sug['id']} {sug['name']}" if sug else ''),
                                   candidates=candidates(ptok, ln['name'], ln['varname'])))
             continue
+        if by_id[pid]['balance'] <= 0:
+            # 0 in this Avixo: the stock may be kept in FirstStep's Avixo instead (checked below, after the reference is known).
+            zero_lines.append((pid, how, ln))
+            continue
         sold[pid][ln['channel']] += ln['units']
         if how == 'name':
             checks[pid].append(f'{LABEL[ln["channel"]]}: matched by product name, please check')
+    ref_out = None
+    if fs_inv:   # an uploaded FirstStep report is newer than the copy kept in FirstStep's Supabase, so it wins
+        ref = dict(label="FirstStep's Avixo", when=fs_inv['when'], source='upload', file=fs_inv['file'],
+                   products=[dict(id=p['id'], name=p['name'], unit=p['unit'], balance=p['balance'], batches=fs_inv['batches'].get(p['id'], [])) for p in fs_inv['products']])
+    moved = []
+    if ref and ref.get('products'):
+        zero_entries = [dict(channel=LABEL[ln['channel']], ch=ln['channel'], file=ln['file'], market=ln['market'], item=ln['key'][0],
+                             var_key=ln['key'][1], variation=ln['varname'], name=ln['name'], units=ln['units'], suggestion='',
+                             candidates=[], zero_pid=pid, zero_how=how) for pid, how, ln in zero_lines]
+        # The FirstWell product's own name is the best clue for finding it in FirstStep's Avixo.
+        for e in zero_entries:
+            e['lookup_name'] = by_id[e['zero_pid']]['name']
+        unmatched, ref_out = match_reference(ref, unmatched + zero_entries, ref_alias, saved_links, paired, today)
+        back = [u for u in unmatched if 'zero_pid' in u]
+        unmatched = [u for u in unmatched if 'zero_pid' not in u]
+        found_names = {u['zero_pid'] for u in zero_entries} - {u['zero_pid'] for u in back}
+        moved = sorted({f"{pid} {by_id[pid]['name']}" for pid in found_names})
+        zero_lines = [(u['zero_pid'], u['zero_how'], dict(channel=u['ch'], units=u['units'])) for u in back]
+    for pid, how, ln in zero_lines:   # 0 here and not found in FirstStep's Avixo: keep it with this Avixo (the page lists it)
+        sold[pid][ln['channel']] += ln['units']
+        if how == 'name':
+            checks[pid].append(f'{LABEL[ln["channel"]]}: matched by product name, please check')
+    if moved:
+        notes.append(f"{len(moved)} sold product{'s' if len(moved) > 1 else ''} with 0 in this Avixo report "
+                     f"{'were' if len(moved) > 1 else 'was'} found in FirstStep's Avixo, so {'they are' if len(moved) > 1 else 'it is'} "
+                     f"in the FirstStep table: {', '.join(moved)}.")
     rows = []
     for pid, by in sold.items():
         p = by_id[pid]; total = sum(by.values())
@@ -499,12 +542,6 @@ def calculate(files, today=None, saved_links=None, aliases=None, ref=None):
                          total=total, after=p['balance'] - total, expiry=fefo(inv['batches'].get(pid, []), total, today),
                          check='; '.join(dict.fromkeys(checks[pid]))))
     rows.sort(key=lambda r: r['name'].lower())
-    ref_out = None
-    if fs_inv:   # an uploaded FirstStep report is newer than the copy kept in FirstStep's Supabase, so it wins
-        ref = dict(label="FirstStep's Avixo", when=fs_inv['when'], source='upload', file=fs_inv['file'],
-                   products=[dict(id=p['id'], name=p['name'], unit=p['unit'], balance=p['balance'], batches=fs_inv['batches'].get(p['id'], [])) for p in fs_inv['products']])
-    if ref and ref.get('products'):
-        unmatched, ref_out = match_reference(ref, unmatched, ref_alias, saved_links, paired, today)
     used_ch = [c for c, _ in CHANNELS if any(l['channel'] == c for l in sales_lines)]
     for c, label in CHANNELS:
         if c not in used_ch:
