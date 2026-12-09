@@ -14,6 +14,7 @@ Matching a sale to an Avixo product, in this order:
 """
 import datetime as dt
 import re
+from pathlib import Path
 from collections import defaultdict
 
 CHANNELS = [('shopee_my', 'Shopee MY'), ('shopee_sg', 'Shopee SG'), ('tiktok', 'TikTok')]
@@ -77,7 +78,14 @@ def read_grid(path, name):
             out[ws.title] = [list(r) for r in ws.iter_rows(values_only=True)]
         wb.close()   # Windows: a read-only workbook keeps the file locked until it is closed
         return out
-    raise FileError(f'{name}: only .xlsx and .xls files are supported.')
+    if ext == 'csv':   # TikTok order export (All_order-....csv)
+        import csv
+        try:
+            text = Path(path).read_bytes().decode('utf-8-sig', errors='replace')
+        except Exception:
+            raise FileError(f'{name}: could not open this .csv file.')
+        return {'csv': [[c.strip() for c in r] for r in csv.reader(text.splitlines())]}
+    raise FileError(f'{name}: only .xlsx, .xls and TikTok order .csv files are supported.')
 
 
 def detect(sheets):
@@ -91,6 +99,9 @@ def detect(sheets):
         return 'lazada'
     if a1.lower().startswith('analysis date'):
         return 'tiktok'
+    head = [txt(x) for x in (first[0] if first else [])]
+    if 'Order ID' in head and 'SKU ID' in head and 'Variation' in head and 'Quantity' in head:
+        return 'tiktok_orders'   # TikTok Seller Center > Orders > Export: one line per item, with its variation
     return None
 
 
@@ -184,6 +195,41 @@ def parse_shopee(sheets, name, slot):
     return lines, placed_total
 
 
+TIKTOK_NO_VARIATION = {'', 'default', 'lalai', 'default variation'}
+
+
+def parse_tiktok_orders(sheets, name):
+    """TikTok order export: one line per item bought, with the variation. Cancelled orders are skipped and
+    returned units are taken off. Listing key = (SKU ID, '0'), so each variation can be paired on its own.
+    Returns (lines, order days)."""
+    rows = next(iter(sheets.values()))
+    h = [txt(x) for x in rows[0]]
+    col = {c: h.index(c) for c in ('Order Status', 'SKU ID', 'Product Name', 'Variation', 'Quantity')}
+    iret = h.index('Sku Quantity of return') if 'Sku Quantity of return' in h else None
+    icre = h.index('Created Time') if 'Created Time' in h else None
+    agg, days = {}, []
+    for r in rows[1:]:
+        if len(r) <= max(col.values()) or not txt(r[col['SKU ID']]):
+            continue
+        status = txt(r[col['Order Status']]).lower()
+        if status.startswith('cancel') or status == 'unpaid':
+            continue
+        units = num(r[col['Quantity']]) - (num(r[iret]) if iret is not None and iret < len(r) else 0)
+        if units <= 0:
+            continue
+        sku = txt(r[col['SKU ID']])
+        var = txt(r[col['Variation']])
+        var = '' if var.lower() in TIKTOK_NO_VARIATION else var
+        a = agg.setdefault(sku, dict(channel='tiktok', market='TT', file=name, key=(sku, '0'), name=txt(r[col['Product Name']]),
+                                     varname=var, units=0.0))
+        a['units'] += units
+        if icre is not None and icre < len(r):
+            m = re.match(r'(\d{2}/\d{2}/\d{4})', txt(r[icre]))
+            if m:
+                days.append(dt.datetime.strptime(m.group(1), '%d/%m/%Y').date())
+    return list(agg.values()), sorted(set(days))
+
+
 def parse_tiktok(sheets, name):
     rows = next(iter(sheets.values()))
     hi = header_index(rows, 'Product Name', 12)
@@ -193,13 +239,15 @@ def parse_tiktok(sheets, name):
     if 'Product ID' not in h or 'Items sold' not in h:
         raise FileError(f'{name}: expected TikTok columns "Product ID" and "Items sold".')
     ip, ii, iname = h.index('Product ID'), h.index('Items sold'), h.index('Product Name')
+    isku = h.index('SKU orders') if 'SKU orders' in h else None
     lines = []
     for r in rows[hi + 1:]:
         if not r or not txt(r[ip]):
             continue
         u = num(r[ii])
         if u > 0:
-            lines.append(dict(channel='tiktok', market='TT', file=name, key=(txt(r[ip]), '0'), name=txt(r[iname]), varname='', units=u))
+            lines.append(dict(channel='tiktok', market='TT', file=name, key=(txt(r[ip]), '0'), name=txt(r[iname]), varname='', units=u,
+                              sku_orders=num(r[isku]) if isku is not None and isku < len(r) else 0))
     return lines
 
 
@@ -414,7 +462,12 @@ def calculate(files, today=None, saved_links=None, aliases=None, ref=None):
                 notes.append(f'{name} was in the {LABEL[slot]} box but it is a {LABEL[real]} file ({SLOT_CURRENCY[real]}), '
                              f'so it is counted as {LABEL[real]}.')
                 slot = real
-        if slot not in ('inventory', 'inventory_fs'):
+        if kind == 'tiktok_orders' and slot == 'tiktok':
+            kind = 'tiktok'
+            order_export = True
+        else:
+            order_export = False
+        if slot not in ('inventory', 'inventory_fs') and not order_export:
             dates[slot] = file_dates(slot, name, sheets)
         if kind != SLOT_KIND[slot]:
             raise FileError(f'{name}: this looks like a {kind.title()} file, but it was put in the {dict(SLOTS)[slot]} box.')
@@ -429,9 +482,18 @@ def calculate(files, today=None, saved_links=None, aliases=None, ref=None):
             used.append(dict(file=name, kind=LABEL[slot], detail=f'{sum(l["units"] for l in lines):g} units'))
             if abs(placed - sum(l['units'] for l in lines)) > 0.01:
                 placed_diff.append(name)
+        elif order_export:
+            lines, days = parse_tiktok_orders(sheets, name); sales_lines += lines
+            if days:
+                dates[slot] = days
+            used.append(dict(file=name, kind='TikTok orders', detail=f'{sum(l["units"] for l in lines):g} units, by variation'))
         else:
             lines = parse_tiktok(sheets, name); sales_lines += lines
             used.append(dict(file=name, kind='TikTok', detail=f'{sum(l["units"] for l in lines):g} units'))
+            multi = [l['name'] for l in lines if l.get('sku_orders', 0) > 1]
+            if multi:
+                notes.append('The TikTok product list has no variations, and these listings sold more than one variation. '
+                             'Upload the TikTok order export (.csv) instead, or check the TikTok order: ' + '; '.join(m[:70] for m in multi) + '.')
     if not avixos:
         raise FileError('Upload the Avixo Inventory Report (the file named Inventory_Report_...).')
     if len(avixos) > 1:

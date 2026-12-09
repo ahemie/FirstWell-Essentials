@@ -79,14 +79,14 @@ document.querySelectorAll('.sa-tabs button').forEach(b => b.onclick = () => {
 
 // ---------- Upload files tab ----------
 const SLOTS = [['inventory', 'Inventory (FirstWell Avixo report)'], ['inventory_fs', "FirstStep's Avixo report (optional)"], ['shopee_my', 'Shopee MY'], ['shopee_sg', 'Shopee SG'], ['tiktok', 'TikTok']];
-$('slots').innerHTML = SLOTS.map(([k, l]) => `<label class="sa-slot">${l}<input type="file" id="slot-${k}" accept=".xlsx,.xls"></label>`).join('');
+$('slots').innerHTML = SLOTS.map(([k, l]) => `<label class="sa-slot">${l}<input type="file" id="slot-${k}" accept=".xlsx,.xls,.csv"></label>`).join('');
 const slotInput = k => $('slot-' + k);
 function guessSlot(n) {
   n = n.toLowerCase();
   if (/inventory[_ -]?report/.test(n)) return 'inventory';
   if (/(^|[^a-z])sg[ _-]?\d?([^a-z]|$)/.test(n)) return 'shopee_sg';
   if (/(^|[^a-z])my([^a-z]|$)/.test(n)) return 'shopee_my';
-  if (/tiktok|tik[ _-]?tok|(^|[^a-z])tt([^a-z]|$)|product[_ -]?list/.test(n)) return 'tiktok';
+  if (/tiktok|tik[ _-]?tok|(^|[^a-z])tt([^a-z]|$)|product[_ -]?list|all[_ -]?order|\.csv$/.test(n)) return 'tiktok';
   return null;
 }
 $('multi').onchange = e => {
