@@ -256,6 +256,15 @@ SIZE = re.compile(r'^\d+(?:\.\d+)?(?:ml|g|mg|kg|l|s)$')
 STOP = {'off', 'exp', 'the', 'and', 'for', 'with', 'new', 'big', 'small', 'authentic'}
 
 
+OFF = re.compile(r'\(\s*off\s*\)', re.I)
+
+
+def is_off(name):
+    """Avixo products named '... (OFF)' are switched off (old or replaced). Sales are never matched to them by name;
+    only a link or pairing staff chose on purpose can still point to one."""
+    return bool(OFF.search(str(name)))
+
+
 def tokens(s):
     s = str(s).lower()
     s = re.sub(r'spf\s*(\d+)', r'spf\1', s)
@@ -389,7 +398,7 @@ def match_reference(ref, unmatched, ref_alias, saved_links, paired, today):
         aid = str(aid)
         if aid.upper().startswith('FS-') and aid[3:] in by_sid and (pname is None or norm(by_sid[aid[3:]]['name']) == norm(pname)):
             fs_links[k] = by_sid[aid[3:]]['id']
-    rtok = [(p, tokens(p['name'])) for p in rprods]
+    rtok = [(p, tokens(p['name'])) for p in rprods if not is_off(p['name'])]
     by_norm = {}
     for p in rprods:
         by_norm.setdefault(norm(p['name']), p['id'])
@@ -531,7 +540,7 @@ def calculate(files, today=None, saved_links=None, aliases=None, ref=None):
             saved[k] = pid
         elif pname and norm(pname) in by_name:
             saved[k] = by_name[norm(pname)]
-    ptok = [(p, tokens(p['name'])) for p in prods]
+    ptok = [(p, tokens(p['name'])) for p in prods if not is_off(p['name'])]
     by_sid = {str(p['id']): p for p in prods}
     own_alias, ref_alias = {}, {}
     for k, v in (aliases or {}).items():
