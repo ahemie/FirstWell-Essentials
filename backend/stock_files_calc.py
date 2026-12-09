@@ -301,6 +301,36 @@ def name_match(prods_tok, text, varname):
     return None, best[1] if best[0] >= 0.5 else None
 
 
+def focus_text(name, varname):
+    """For a 'series' listing (many products in one listing, e.g. 'Zeho Series | Lotion 280ML | Micro Ag+ Cream 40G | ...'),
+    the variation is a product name. Returns the brand + the part of the listing name that matches the variation, or None
+    when the variation is only a size or pack ('30ml', '1 unit')."""
+    vt = {t for t in tokens(varname) if not SIZE.match(t) and not t.isdigit()}
+    if len([t for t in vt if len(t) >= 3]) < 2:
+        return None
+    segs = [x for x in re.split(r'[|]', str(name)) if x.strip()]
+    seg = max(segs, key=lambda x: len(tokens(x) & vt)) if segs else ''
+    words = re.findall(r'[A-Za-z0-9]+', str(name))
+    return ' '.join([words[0] if words else '', seg, varname])
+
+
+def match_sale(prods_tok, name, varname):
+    """name_match, then (for series listings) a second try on the variation's own product name."""
+    p, sug = name_match(prods_tok, name, varname)
+    f = None if p else focus_text(name, varname)
+    if f:
+        p2, sug2 = name_match(prods_tok, f, '')
+        if p2:
+            return p2, p2
+        sug = sug2 or sug
+    return p, sug
+
+
+def sale_candidates(prods_tok, name, varname, n=6):
+    f = focus_text(name, varname)
+    return candidates(prods_tok, f, '', n) if f else candidates(prods_tok, name, varname, n)
+
+
 def candidates(prods_tok, text, varname, n=6):
     """The Avixo products closest to a listing name, best first, for staff to choose from: [{'id', 'name', 'score'}].
     Size rules are used like in name_match; if they remove everything, the closest names are still shown."""
@@ -424,10 +454,10 @@ def match_reference(ref, unmatched, ref_alias, saved_links, paired, today):
                 hit = p['id'] if p else None
             pid, how = (hit, 'zero') if hit is not None else (None, '')
         if pid is None:
-            p, _ = name_match(rtok, u['name'], u['variation'] or '')
+            p, _ = match_sale(rtok, u['name'], u['variation'] or '')
             pid, how = (p['id'], 'name') if p else (None, '')
         if pid is None:
-            left.append(dict(u, ref_candidates=candidates(rtok, u['name'], u['variation'] or '')))
+            left.append(dict(u, ref_candidates=sale_candidates(rtok, u['name'], u['variation'] or '')))
             continue
         sold[pid][u['ch']] += u['units']
         if how == 'name':
@@ -566,12 +596,12 @@ def calculate(files, today=None, saved_links=None, aliases=None, ref=None):
             pid = saved.get((ln['market'], item, var)) or saved.get((ln['market'], item, '0'))
             how = 'link'
         if pid is None:
-            p, sug = name_match(ptok, ln['name'], ln['varname'])
+            p, sug = match_sale(ptok, ln['name'], ln['varname'])
             pid, how = (p['id'], 'name') if p else (None, 'none')
         if pid is None:
             unmatched.append(dict(channel=LABEL[ln['channel']], ch=ln['channel'], file=ln['file'], market=ln['market'], item=item, var_key=var, variation=ln['varname'], name=ln['name'],
                                   units=ln['units'], suggestion=(f"{sug['id']} {sug['name']}" if sug else ''),
-                                  candidates=candidates(ptok, ln['name'], ln['varname'])))
+                                  candidates=sale_candidates(ptok, ln['name'], ln['varname'])))
             continue
         if by_id[pid]['balance'] <= 0:
             # 0 in this Avixo: the stock may be kept in FirstStep's Avixo instead (checked below, after the reference is known).
