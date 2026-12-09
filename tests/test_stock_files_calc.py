@@ -1,6 +1,6 @@
 import datetime as dt
 import unittest
-from backend.stock_files_calc import calculate, detect, name_match, tokens, FileError
+from backend.stock_files_calc import detect, calculate, detect, name_match, tokens, FileError
 
 
 def avixo(prods, when='16/11/2026 03:38 PM'):
@@ -131,6 +131,21 @@ class Calc(unittest.TestCase):
         self.assertIn("0 stock in the uploaded Avixo", r['ref']['rows'][0]['check'])
         self.assertTrue(any('found in FirstStep' in n and '1084' in n for n in r['notes']))
         self.assertEqual(r['unmatched'], [])
+
+    def test_tiktok_order_export_counts_each_variation(self):
+        head = ['Order ID', 'Order Status', 'Order Substatus', 'Cancelation/Return Type', 'Normal or Pre-order', 'SKU ID', 'Seller SKU',
+                'Product Name', 'Variation', 'Quantity', 'Sku Quantity of return', 'Created Time']
+        orders = {'csv': [head,
+            ['1', 'Shipped', '', '', 'Normal', '111', '', 'Zeho Series | Lotion 280ML | Cream 40G', 'Ceramide Lotion 280ML', '1', '0', '06/12/2026 10:00:00'],
+            ['1', 'Shipped', '', '', 'Normal', '222', '', 'Zeho Series | Lotion 280ML | Cream 40G', 'Ceramide+ Cream 40G', '2', '1', '06/12/2026 10:00:00'],
+            ['2', 'Canceled', '', 'Cancel', 'Normal', '111', '', 'Zeho Series | Lotion 280ML | Cream 40G', 'Ceramide Lotion 280ML', '5', '5', '06/12/2026 11:00:00']]}
+        self.assertEqual(detect(orders), 'tiktok_orders')
+        inv = ('inventory', 'inv.xlsx', avixo([(399, 'ZEHO ceramide LOTION 280mL', 10, ''), (679, 'ZEHO ceramide+ CREAM 40g', 10, '')]))
+        r = calculate([inv, ('tiktok', 'All_order.csv', orders)], dt.date(2026, 12, 9),
+                      aliases={('TT', '222', '0'): ('679', 'firstwell')})
+        self.assertEqual({x['id']: x['total'] for x in r['rows']}, {399: 1, 679: 1})   # returned 1 of 2; cancelled order skipped
+        self.assertEqual(r['sales_date'], '2026-12-06')
+        self.assertEqual({x['id']: x['remark'] for x in r['rows']}, {399: '06122026 TT x1', 679: '06122026 TT x1'})
 
     def test_shopee_ph_file_is_refused(self):
         inv = ('inventory', 'inv.xlsx', avixo([(1, 'Alpha', 10, '')]))
