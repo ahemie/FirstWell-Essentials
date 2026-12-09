@@ -132,6 +132,17 @@ class Calc(unittest.TestCase):
         self.assertTrue(any('found in FirstStep' in n and '1084' in n for n in r['notes']))
         self.assertEqual(r['unmatched'], [])
 
+    def test_off_products_are_not_matched_by_name(self):
+        inv = ('inventory', 'inv.xlsx', avixo([(1, 'Buds Hair Gel 50ml (OFF)', 5, ''), (2, 'Buds Hair Gel 50ml', 5, '')]))
+        head = ['Order ID', 'Order Status', 'SKU ID', 'Product Name', 'Variation', 'Quantity', 'Created Time']
+        orders = {'csv': [head, ['1', 'Shipped', '9', 'Buds for Kids Organics Hair Gel 50ml', 'Default', '1', '06/12/2026 10:00:00']]}
+        r = calculate([inv, ('tiktok', 'All_order.csv', orders)], dt.date(2026, 12, 9))
+        self.assertEqual([x['id'] for x in r['rows']], [2])
+        inv = ('inventory', 'inv.xlsx', avixo([(1, 'Buds Hair Gel 50ml (OFF)', 5, ''), (3, 'Mustela Gel 200ml', 5, '')]))
+        r = calculate([inv, ('tiktok', 'All_order.csv', orders)], dt.date(2026, 12, 9))
+        self.assertEqual(r['rows'], [])
+        self.assertNotIn(1, [c['id'] for c in r['unmatched'][0]['candidates']])
+
     def test_tiktok_order_export_counts_each_variation(self):
         head = ['Order ID', 'Order Status', 'Order Substatus', 'Cancelation/Return Type', 'Normal or Pre-order', 'SKU ID', 'Seller SKU',
                 'Product Name', 'Variation', 'Quantity', 'Sku Quantity of return', 'Created Time']
