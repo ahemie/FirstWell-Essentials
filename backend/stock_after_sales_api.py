@@ -244,6 +244,10 @@ def save_history():
         lines += [dict(avixo_id='FS-' + str(r['id']), name=r['name'] + " [FirstStep's Avixo]", channel=sc.LABEL[c], qty=q,
                        avixo_before=r['before'], avixo_after=r['after'], remark=sc.make_remark(r['sold'], date_iso, own_dates) + ' ' + sc.REF_REMARK_SUFFIX)
                   for r in ((result.get('ref') or {}).get('rows') or []) for c, q in r['sold'].items() if q > 0]
+        # Sales that are not paired with an Avixo product yet are kept too (no Avixo ID), so the history shows every platform's sales.
+        lines += [dict(avixo_id='', name=u['name'] + (f" ({u['variation']})" if u.get('variation') else '') + ' [not paired]', channel=u['channel'],
+                       qty=u['units'], avixo_before=None, avixo_after=None, remark='')
+                  for u in result.get('unmatched') or [] if u.get('units', 0) > 0]
         sales = sales_infos(infos)
         if not lines or not sales:
             raise sc.FileError('There is nothing to save.')
