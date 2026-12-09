@@ -132,6 +132,16 @@ class Calc(unittest.TestCase):
         self.assertTrue(any('found in FirstStep' in n and '1084' in n for n in r['notes']))
         self.assertEqual(r['unmatched'], [])
 
+    def test_series_listing_matches_the_variation_product(self):
+        inv = ('inventory', 'inv.xlsx', avixo([(399, 'ZEHO ceramide LOTION 280mL', 9, ''), (679, 'ZEHO ceramide CREAM 40g', 9, ''),
+                                               (643, 'ZEHO MicroAg+ Cream 40g', 9, '')]))
+        head = ['Order ID', 'Order Status', 'SKU ID', 'Product Name', 'Variation', 'Quantity', 'Created Time']
+        name = 'Zeho Series | Ceramide Lotion 280ML | Extra Gentle Cleanser 250ML | Micro Ag+ Cream 40G | Ceramide+ Cream 40G'
+        orders = {'csv': [head, ['1', 'Shipped', '7', name, 'ZeHo Micro Ag+ Cream 40g', '1', '06/12/2026 18:25:22'],
+                          ['1', 'Shipped', '8', name, 'ZeHo Ceramide Lotion 280ml', '1', '06/12/2026 18:25:22']]}
+        r = calculate([inv, ('tiktok', 'All_order.csv', orders)], dt.date(2026, 12, 9))
+        self.assertEqual(sorted(x['id'] for x in r['rows']), [399, 643])
+
     def test_off_products_are_not_matched_by_name(self):
         inv = ('inventory', 'inv.xlsx', avixo([(1, 'Buds Hair Gel 50ml (OFF)', 5, ''), (2, 'Buds Hair Gel 50ml', 5, '')]))
         head = ['Order ID', 'Order Status', 'SKU ID', 'Product Name', 'Variation', 'Quantity', 'Created Time']
