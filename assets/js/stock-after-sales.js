@@ -193,9 +193,9 @@ document.addEventListener('click', e => {
 function upTable(rows, kind) {   // kind 'fs' = rows from FirstStep's Avixo (their IDs can equal FirstWell IDs)
   const ch = up.channels, iso = salesDate(), ds = new Set(doneList());
   return '<div class="sa-wrap"><table><thead><tr><th class="tick">Done</th><th>ID</th><th>Product</th><th class="num">Stock before</th>' + ch.map(c => `<th class="num">${esc(c.label)}</th>`).join('') +
-    '<th class="num">Total sold</th><th>Take from expiry</th><th class="num">Stock after</th><th>Remark for Avixo</th><th></th><th>Check</th></tr></thead><tbody>' +
+    '<th class="num">Total sold</th><th>Take from expiry</th><th>Remark for Avixo</th><th></th><th class="num">Stock after</th><th>Check</th></tr></thead><tbody>' +
     rows.map(r => { const key = 'u:' + (kind || 'fw') + ':' + (iso || '-') + ':' + r.id; return `<tr class="${r.after < 0 ? 'neg' : ''}${ds.has(key) ? ' done' : ''}">${tickCell(key, ds)}<td>${r.id}</td><td>${esc(r.name)}${r.unit ? ' <span class="sa-muted">(' + esc(r.unit) + ')</span>' : ''}</td><td class="num">${fmt(r.before)}</td>` +
-      ch.map(c => `<td class="num">${fmtq(r.sold[c.id])}</td>`).join('') + `<td class="num">${fmt(r.total)}</td><td>${esc(r.expiry)}</td><td class="num ${r.after < 0 ? 'neg-n' : ''}"><b>${fmt(r.after)}</b></td><td><b>${esc(remarkFor(r, iso))}</b></td><td><button type="button" class="sa-copy" data-remark="${esc(remarkFor(r, iso))}" title="Copy this remark (also marks the row done)">Copy</button></td><td class="${r.check ? 'chk' : ''}">${esc(r.check)}</td></tr>`; }).join('') +
+      ch.map(c => `<td class="num">${fmtq(r.sold[c.id])}</td>`).join('') + `<td class="num">${fmt(r.total)}</td><td>${esc(r.expiry)}</td><td><b>${esc(remarkFor(r, iso))}</b></td><td><button type="button" class="sa-copy" data-remark="${esc(remarkFor(r, iso))}" title="Copy this remark (also marks the row done)">Copy</button></td><td class="num ${r.after < 0 ? 'neg-n' : ''}"><b>${fmt(r.after)}</b></td><td class="${r.check ? 'chk' : ''}">${esc(r.check)}</td></tr>`; }).join('') +
     '</tbody></table></div>';
 }
 const refRows = () => ((up && up.ref) || {}).rows || [];
@@ -278,8 +278,8 @@ async function saveNow() {
 }
 function upLines(rows) {
   const ch = up.channels, iso = salesDate();
-  return [['ID', 'Product', 'Unit', 'Stock before'].concat(ch.map(c => c.label), ['Total sold', 'Take from expiry', 'Stock after', 'Remark for Avixo', 'Check'])]
-    .concat((rows || up.rows).map(r => [r.id, r.name, r.unit, r.before].concat(ch.map(c => r.sold[c.id] || ''), [r.total, r.expiry, r.after, remarkFor(r, iso), r.check])));
+  return [['ID', 'Product', 'Unit', 'Stock before'].concat(ch.map(c => c.label), ['Total sold', 'Take from expiry', 'Remark for Avixo', 'Stock after', 'Check'])]
+    .concat((rows || up.rows).map(r => [r.id, r.name, r.unit, r.before].concat(ch.map(c => r.sold[c.id] || ''), [r.total, r.expiry, remarkFor(r, iso), r.after, r.check])));
 }
 $('calc').onclick = calc;
 
