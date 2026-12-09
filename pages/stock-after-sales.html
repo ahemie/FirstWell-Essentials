@@ -18,6 +18,7 @@
       <button type="button" data-tab="up" class="sel">Upload files</button>
       <button type="button" data-tab="hist">History</button>
       <button type="button" data-tab="db">From saved data</button>
+      <button type="button" data-tab="pairs">Import pairings</button>
     </div>
 
     <section id="tab-up">
@@ -44,6 +45,22 @@
       <p class="sa-muted">Every saved calculation is kept here, so you can check later which files were used, who saved it and the remark for each product.</p>
       <div id="histmsg" class="sa-msg" role="status" hidden></div>
       <section id="histout"></section>
+    </section>
+
+    <section id="tab-pairs" hidden>
+      <p class="sa-muted">Save many pairings at once from a checked pairings sheet (for example <b>TikTok_FirstWell_pairings_….xlsx</b>). Later uploads then match those listings automatically.</p>
+      <ul class="sa-muted">
+        <li>The sheet needs the columns <b>SKU ID</b> (or Listing ID) and <b>Avixo ID</b>. If a row is wrong, type the right ID in <b>Correct Avixo ID</b>; use <code>FS-123</code> for product 123 in FirstStep's Avixo.</li>
+        <li>Rows marked <b>not found</b> or <b>OFF only</b> are skipped unless you fill in a correct Avixo ID.</li>
+        <li>Pairings already saved are kept. Tick "Replace" to overwrite the ones that are different.</li>
+      </ul>
+      <div class="sa-slots">
+        <label class="sa-pick">Pairings sheet<input id="pairFile" type="file" accept=".xlsx,.xls"></label>
+        <label><input id="pairReplace" type="checkbox"> Replace saved pairings that are different</label>
+        <div class="sa-actions"><button type="button" id="pairPreview">Preview →</button></div>
+      </div>
+      <div id="pairmsg" class="sa-msg" role="status" hidden></div>
+      <section id="pairout"></section>
     </section>
 
     <section id="tab-db" hidden>
