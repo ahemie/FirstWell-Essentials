@@ -309,6 +309,54 @@ def save_alias():
     return jsonify(ok=True)
 
 
+@bp.post('/alias/import')
+def import_aliases():
+    """Import a checked pairings sheet. mode=preview lists what would be saved; mode=save saves it.
+    Pairings already saved are kept unless replace=1."""
+    from flask import g
+    from backend import stock_files_calc as sc
+    from backend import pairing_import as pi
+    f = request.files.get('file')
+    if not f or not f.filename:
+        return jsonify(error='Choose the pairings sheet (.xlsx).'), 400
+    try:
+        with tempfile.TemporaryDirectory(prefix='firstwell_pairs_', ignore_cleanup_errors=True) as folder:
+            name = secure_filename(f.filename)[:150] or 'pairings.xlsx'
+            path = Path(folder) / name
+            f.save(path)
+            if path.stat().st_size > 5 * 1024 * 1024:
+                raise sc.FileError(f'{name}: the sheet can be at most 5 MB.')
+            pairs, skipped = pi.parse_sheet(sc.read_grid(path, name))
+    except (sc.FileError, pi.SheetError) as exc:
+        return jsonify(error=str(exc)), 400
+    if not pairs:
+        return jsonify(error='Nothing to import: no row has an Avixo ID.', skipped=skipped), 400
+    notes = []
+    existing = load_aliases(notes)
+    if notes:   # the saved pairings could not be read: do not risk replacing them
+        return jsonify(error='Could not read the saved pairings, so nothing was imported. Try again.'), 503
+    replace = request.form.get('replace') == '1'
+    for p in pairs:
+        old = existing.get((p['market'], p['item'], p['variation']))
+        p['state'] = 'new' if not old else ('same' if (str(old[0]), old[1]) == (p['avixo_id'], p['avixo_source']) else 'different')
+        p['old'] = f"{'FS-' if old and old[1] == 'firststep' else ''}{old[0]}" if old else ''
+    todo = [p for p in pairs if p['state'] == 'new' or (replace and p['state'] == 'different')]
+    if request.form.get('mode') != 'save':
+        return jsonify(ok=True, pairs=pairs, skipped=skipped, will_save=len(todo))
+    rows = [dict(market=p['market'], item=p['item'], variation=p['variation'], avixo_id=p['avixo_id'], avixo_source=p['avixo_source'],
+                 avixo_name=p['avixo_name'][:200], platform_name=p['platform_name'], created_by=g.staff['email']) for p in todo]
+    try:
+        for k in range(0, len(rows), 200):
+            client().table('inv_listing_aliases').upsert(rows[k:k + 200], on_conflict='market,item,variation').execute()
+    except Exception as exc:
+        LOG.exception('Could not import pairings')
+        if 'avixo_source' in str(exc):
+            return jsonify(error="First add the avixo_source column in Supabase (see supabase/migrations/20261124_alias_source.sql)."), 400
+        return jsonify(error='Could not save the pairings. Nothing or only part was saved; try again.'), 500
+    return jsonify(ok=True, saved=len(rows), kept=sum(p['state'] == 'different' for p in pairs) if not replace else 0,
+                   same=sum(p['state'] == 'same' for p in pairs), skipped=len(skipped))
+
+
 @bp.post('/alias/remove')
 def remove_alias():
     data = request.get_json(silent=True) or {}

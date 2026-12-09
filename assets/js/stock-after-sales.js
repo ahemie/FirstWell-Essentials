@@ -73,6 +73,7 @@ let dbLoaded = false, histLoaded = false;
 document.querySelectorAll('.sa-tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('.sa-tabs button').forEach(x => x.classList.toggle('sel', x === b));
   $('tab-up').hidden = b.dataset.tab !== 'up'; $('tab-hist').hidden = b.dataset.tab !== 'hist'; $('tab-db').hidden = b.dataset.tab !== 'db';
+  $('tab-pairs').hidden = b.dataset.tab !== 'pairs';
   if (b.dataset.tab === 'db' && !dbLoaded) { dbLoaded = true; load(true); }
   if (b.dataset.tab === 'hist' && !histLoaded) loadHistory();
 });
@@ -329,4 +330,42 @@ async function openHist(id, btn) {
     };
   } catch (e) { cell.textContent = e.message; }
 }
+
+// ---------- Import pairings tab ----------
+function pairmsg(t) { $('pairmsg').hidden = !t; $('pairmsg').textContent = t || ''; }
+async function pairPost(mode) {
+  const file = $('pairFile').files[0];
+  if (!file) throw Error('Choose the pairings sheet first.');
+  if (!csrf) csrf = (await api('/api/auth/session')).csrf_token;
+  const f = new FormData(); f.append('file', file); f.append('mode', mode); f.append('replace', $('pairReplace').checked ? '1' : '0');
+  const r = await fetch('/api/stock-after-sales/alias/import', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF-Token': csrf}, body: f});
+  if (r.status === 401) { location.href = '/login'; throw Error('Please sign in again.'); }
+  let j; try { j = await r.json(); } catch { throw Error('Unexpected server response'); }
+  if (!r.ok) throw Error(j.error || 'Server error ' + r.status);
+  return j;
+}
+const PAIR_STATE = {new: 'New', same: 'Already saved', different: 'Saved as another product'};
+const avixoRef = p => (p.avixo_source === 'firststep' ? 'FS-' : '') + p.avixo_id;
+$('pairPreview').onclick = async () => {
+  pairmsg(''); $('pairout').innerHTML = ''; $('pairPreview').disabled = true;
+  try {
+    const j = await pairPost('preview'), replace = $('pairReplace').checked;
+    const action = p => p.state === 'new' ? 'Save' : p.state === 'same' ? '—' : replace ? 'Replace ' + p.old : 'Keep ' + p.old;
+    let h = `<div class="sa-note">${j.will_save} pairing${j.will_save === 1 ? '' : 's'} will be saved. ${j.pairs.filter(p => p.state === 'same').length} already saved. ${j.skipped.length} row${j.skipped.length === 1 ? '' : 's'} skipped.</div>`;
+    h += '<div class="sa-actions"><button type="button" id="pairSave"' + (j.will_save ? '' : ' disabled') + '>Save ' + j.will_save + ' pairing' + (j.will_save === 1 ? '' : 's') + '</button></div>';
+    h += '<div class="sa-wrap"><table><thead><tr><th>Row</th><th>Market</th><th>Listing / SKU ID</th><th>Listing</th><th>Avixo</th><th>Avixo product</th><th>Sheet status</th><th>Saved now</th><th>Action</th></tr></thead><tbody>' +
+      j.pairs.map(p => `<tr class="${p.state === 'new' ? '' : 'zb'}"><td>${p.row}</td><td>${esc(p.market)}</td><td>${esc(p.item)}</td><td>${esc(p.platform_name)}</td><td>${esc(avixoRef(p))}</td><td>${esc(p.avixo_name)}${p.avixo_source === 'firststep' ? ' <span class="sa-muted">[FirstStep\'s Avixo]</span>' : ''}</td><td>${esc(p.status)}</td><td>${esc(PAIR_STATE[p.state])}</td><td>${esc(action(p))}</td></tr>`).join('') + '</tbody></table></div>';
+    if (j.skipped.length) h += '<div class="sa-note"><b>Skipped rows</b><br>' + j.skipped.map(s => 'Row ' + s.row + ': ' + esc(s.name) + ' — ' + esc(s.why)).join('<br>') + '</div>';
+    $('pairout').innerHTML = h;
+    const btn = $('pairSave');
+    if (btn) btn.onclick = async () => {
+      btn.disabled = true; btn.textContent = 'Saving…';
+      try {
+        const s = await pairPost('save');
+        $('pairout').innerHTML = `<div class="sa-done"><b>Saved ${s.saved} pairing${s.saved === 1 ? '' : 's'}.</b> ${s.same} were already saved${s.kept ? ', ' + s.kept + ' different ones kept' : ''}${s.skipped ? ', ' + s.skipped + ' rows skipped' : ''}. The next upload matches these listings automatically.</div>`;
+      } catch (e) { pairmsg(e.message); btn.disabled = false; btn.textContent = 'Save'; }
+    };
+  } catch (e) { pairmsg(e.message); }
+  $('pairPreview').disabled = false;
+};
 })();
